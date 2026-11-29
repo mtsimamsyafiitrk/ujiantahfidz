@@ -4942,6 +4942,19 @@ async function renderAdminLembagaOnly() {
 // Tab Sistem: koneksi database + zona berbahaya
 function renderTabSistem() {
   document.getElementById('pengaturanTabBody').innerHTML = `
+    <div class="card">
+      <div class="card-title">
+        <span class="material-symbols-outlined" style="font-size:15px">calculate</span>
+        Hitung Ulang Nilai
+      </div>
+      <p class="text-small text-muted" style="margin-bottom:10px">
+        Terapkan target juz terbaru (per kelas &amp; semester) ke penilaian yang sudah ada. Nilai per surah dan jumlah juz tersetor tetap; nilai arsip tidak ikut.
+      </p>
+      <button class="btn btn-primary btn-full btn-sm" onclick="hitungUlangSemuaNilai()">
+        <span class="material-symbols-outlined" style="font-size:14px">refresh</span>
+        Hitung Ulang Semua Nilai
+      </button>
+    </div>
     <div class="card" style="border-color:rgba(220,38,38,0.2)">
       <div class="card-title" style="color:var(--danger)">
         <span class="material-symbols-outlined" style="font-size:15px;color:inherit">dangerous</span>
@@ -7861,29 +7874,56 @@ async function recalcPenilaianForSiswa(siswaId, siswa) {
   if (error) throw error;
   if (!list || !list.length) return 0;
 
-  for (const pen of list) {
-    const details = (pen.nilai_detail || []).filter(d => d.surah_nama);
-    const iqra = getKategori(siswa) === 'TAHAP_IQRA';
-    // Data lama tanpa nilai membaca tidak bisa dihitung dengan rumus Iqra' → biarkan apa adanya
-    if (iqra && pen.baca_lancar == null) continue;
-    if (!iqra && !details.length) continue;
-
-    const h = hitungPenilaian({
-      siswa, baris: details,
-      baca: { lancar: pen.baca_lancar, tajwid: pen.baca_tajwid, adab: pen.baca_adab },
-      hafalanAktif: iqra ? !!pen.hafalan_aktif : true
-    });
-    const kualitas = h.kualitas, juz = h.juz, kuantitas = h.kuantitas, akhir = h.akhir;
-
-    await sb.from('penilaian').update({
-      nilai_kualitas: kualitas,
-      jumlah_juz: juz,
-      nilai_kuantitas: kuantitas,
-      nilai_akhir: akhir,
-      updated_at: new Date().toISOString()
-    }).eq('id', pen.id);
-  }
+  for (const pen of list) await recalcSatuPenilaian(pen, siswa);
   return list.length;
+}
+
+// juzTetap: pakai jumlah_juz tersimpan (isian manual admin tidak tertimpa). Return true bila nilai berubah.
+async function recalcSatuPenilaian(pen, siswa, juzTetap) {
+  const details = (pen.nilai_detail || []).filter(d => d.surah_nama);
+  const iqra = getKategori(siswa) === 'TAHAP_IQRA';
+  // Data lama tanpa nilai membaca tidak bisa dihitung dengan rumus Iqra' → biarkan apa adanya
+  if (iqra && pen.baca_lancar == null) return false;
+  if (!iqra && !details.length) return false;
+
+  const h = hitungPenilaian({
+    siswa, baris: details,
+    baca: { lancar: pen.baca_lancar, tajwid: pen.baca_tajwid, adab: pen.baca_adab },
+    hafalanAktif: iqra ? !!pen.hafalan_aktif : true,
+    juzManual: juzTetap && pen.jumlah_juz != null ? pen.jumlah_juz : null
+  });
+  const sama = (a, b) => Math.abs((Number(a) || 0) - (Number(b) || 0)) < 0.005;
+  if (juzTetap && sama(pen.nilai_kuantitas, h.kuantitas) && sama(pen.nilai_akhir, h.akhir)
+      && sama(pen.nilai_kualitas, h.kualitas)) return false;
+
+  const { error } = await sb.from('penilaian').update({
+    nilai_kualitas: h.kualitas,
+    jumlah_juz: h.juz,
+    nilai_kuantitas: h.kuantitas,
+    nilai_akhir: h.akhir,
+    updated_at: new Date().toISOString()
+  }).eq('id', pen.id);
+  if (error) throw error;
+  return true;
+}
+
+// Tombol Pengaturan → Sistem: terapkan target juz terbaru ke semua penilaian aktif (arsip tidak ikut)
+function hitungUlangSemuaNilai() {
+  showConfirm('Hitung Ulang Nilai',
+    'Nilai kuantitas dan nilai akhir semua penilaian dihitung ulang dengan target juz terbaru. Nilai per surah dan jumlah juz tersetor tidak berubah.',
+    async () => {
+      showLoading('Menghitung ulang nilai...');
+      try {
+        const list = await fetchAllPenilaianLengkap();
+        let n = 0;
+        for (const p of list) if (p.siswa && await recalcSatuPenilaian(p, p.siswa, true)) n++;
+        hideLoading();
+        showToast(`✅ ${n} dari ${list.length} penilaian diperbarui`);
+      } catch (e) {
+        hideLoading();
+        showToast('❌ Gagal: ' + (e.message || e));
+      }
+    }, '🔄', 'Hitung Ulang', 'btn-primary');
 }
 
 // ═════════════════════════════════════════════════════════════════
