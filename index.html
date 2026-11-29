@@ -1302,9 +1302,9 @@ const BOBOT = {
 const BOBOT_KUALITAS  = 0.70;
 const BOBOT_KUANTITAS = 0.30;
 
-// Target juz per kelas (nilai kuantitas = (juz/target)×100, maks 100)
+// Target juz per kelas & semester [Ganjil, Genap] (nilai kuantitas = (juz/target)×100, maks 100)
 // Kelas dideteksi dari angka pertama: "7A" → 7, "Kelas 8" → 8, dst.
-const TARGET_JUZ = { 7: 2, 8: 4, 9: 6 };
+const TARGET_JUZ = { 7: [1, 2], 8: [3, 4], 9: [5, 6] };
 
 // Nilai minimum sebuah surah agar dihitung "tersetor" untuk kuantitas
 const AMBANG_SETORAN = 65;
@@ -1369,7 +1369,7 @@ function hitungSistemQuran(siswa, baris, juzManual) {
   const b = (baris || []).filter(barisLengkap);
   const kualitas = b.length ? b.reduce((a, x) => a + hitungTotal(x), 0) / b.length : 0;
   const juz = terisi(juzManual) ? Number(juzManual) : Number(hitungJuzOtomatis(b).totalJuz.toFixed(4));
-  const kuantitas = hitungNilaiKuantitas(juz, siswa?.kelas);
+  const kuantitas = hitungNilaiKuantitas(juz, siswa?.kelas, getTargetJuz(siswa?.kelas, siswa?.semester));
   return { kualitas, juz, kuantitas, nilai: b.length ? hitungNilaiAkhir(kualitas, kuantitas) : 0 };
 }
 
@@ -1560,11 +1560,11 @@ const TOTAL_AYAT_JUZ = (() => {
   return t;
 })();
 
-function getTargetJuz(kelas) {
-  if (!kelas) return 2; // default minimal
-  const m = String(kelas).match(/[789]/);
-  const tingkat = m ? parseInt(m[0]) : 7;
-  return TARGET_JUZ[tingkat] || 2;
+// Semester kosong → ikut semester berjalan di pengaturan lembaga
+function getTargetJuz(kelas, semester) {
+  const m = String(kelas || '').match(/[789]/);
+  const genap = /genap|^\s*2/i.test(semester || STATE.lembaga?.semester || '');
+  return TARGET_JUZ[m ? m[0] : 7][genap ? 1 : 0];
 }
 
 // Hitung jumlah juz tersetor otomatis berdasarkan nilai per surah
@@ -1798,7 +1798,7 @@ function susunRaport(p) {
     rata: baris.length ? { kelancaran: rata(baris, x => Number(x.kelancaran)), tajwid: rata(baris, x => Number(x.tajwid)),
       hafalan: rata(baris, x => Number(x.kekuatan_hafalan)), adab: rata(baris, x => Number(x.adab_tartil)) } : null,
     kualitas: Number(p.nilai_kualitas) || 0, juz: Number(p.jumlah_juz) || 0,
-    kuantitas: Number(p.nilai_kuantitas) || 0, target: getTargetJuz(p.siswa?.kelas),
+    kuantitas: Number(p.nilai_kuantitas) || 0, target: getTargetJuz(p.siswa?.kelas, p.siswa?.semester),
     membaca: iqra ? (Number(p.baca_lancar) + Number(p.baca_tajwid) + Number(p.baca_adab)) / 3 : null,
     akhir, predikat: predikat(akhir)
   };
@@ -4426,11 +4426,11 @@ function rincianNilaiHtml(p, s) {
     html = baris(`Membaca (${f(p.baca_lancar)} · ${f(p.baca_tajwid)} · ${f(p.baca_adab)})`, membaca, BOBOT_BACA_IQRA);
     if (p.hafalan_aktif) {
       const hafalan = hitungNilaiAkhir(p.nilai_kualitas, p.nilai_kuantitas);
-      html += baris(`Hafalan, sistem Al-Qur'an (${f(p.jumlah_juz)} dari ${getTargetJuz(s.kelas)} juz)`, hafalan, BOBOT_HAFALAN_IQRA);
+      html += baris(`Hafalan, sistem Al-Qur'an (${f(p.jumlah_juz)} dari ${getTargetJuz(s.kelas, s.semester)} juz)`, hafalan, BOBOT_HAFALAN_IQRA);
     }
   } else {
     html = baris('Kualitas (rata-rata surah)', p.nilai_kualitas, BOBOT_KUALITAS)
-         + baris(`Kuantitas (${f(p.jumlah_juz)} dari ${getTargetJuz(s.kelas)} juz)`, p.nilai_kuantitas, BOBOT_KUANTITAS);
+         + baris(`Kuantitas (${f(p.jumlah_juz)} dari ${getTargetJuz(s.kelas, s.semester)} juz)`, p.nilai_kuantitas, BOBOT_KUANTITAS);
   }
   return `<div style="margin-top:12px">${html}</div>`;
 }
@@ -4543,7 +4543,7 @@ function exportRekapExcel() {
       (p.nilai_detail||[]).length,
       membaca,
       f2(p.jumlah_juz),
-      getTargetJuz(s.kelas),
+      getTargetJuz(s.kelas, s.semester),
       f2(p.nilai_kualitas),
       f2(p.nilai_kuantitas),
       f2(p.nilai_akhir),
