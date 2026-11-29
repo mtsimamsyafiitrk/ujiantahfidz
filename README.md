@@ -147,13 +147,13 @@ Nilai Akhir = (Kualitas × 70%) + (Kuantitas × 30%)
 ```
 
 - **Kualitas**: rata-rata nilai semua surah yang diuji. Nilai satu surah = Kelancaran 30% + Tajwid 30% + Kekuatan Hafalan 25% + Adab & Tartil 15%.
-- **Kuantitas**: `(juz tersetor ÷ target kelas) × 100`, maksimal 100. Sebuah surah dihitung tersetor bila nilainya ≥ 65. Juz dihitung dari jumlah ayat surah yang tersetor.
+- **Kuantitas**: `(juz tersetor ÷ target kelas & semester) × 100`, maksimal 100. Sebuah surah dihitung tersetor bila nilainya ≥ 65. Juz dihitung dari jumlah ayat surah yang tersetor.
 
-| Kelas | Target |
-|-------|--------|
-| 7 | 2 juz |
-| 8 | 4 juz |
-| 9 | 6 juz |
+| Kelas | Semester 1 (Ganjil) | Semester 2 (Genap) |
+|-------|--------|--------|
+| 7 | 1 juz | 2 juz |
+| 8 | 3 juz | 4 juz |
+| 9 | 5 juz | 6 juz |
 
 ### Santri Iqra'
 
