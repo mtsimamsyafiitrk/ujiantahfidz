@@ -1864,7 +1864,9 @@ function gambarRaport(doc, p, logos, l, halaqah = {}) {
   const tgl = p.tanggal_ujian
     ? new Date(p.tanggal_ujian + 'T00:00:00').toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
     : '';
-  const kapital = x => (x || '').trim().toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase());
+  // Nama huruf besar jadi Kapital Tiap Kata; gelar (kata bertitik, mis. S.Pd.) ditulis apa adanya
+  const kapital = x => (x || '').trim().split(/\s+/)
+    .map(w => w.includes('.') ? w : w.toLowerCase().replace(/^\S/, c => c.toUpperCase())).join(' ');
   const penguji = kapital(p.penguji?.nama);
   const hq = halaqah[s.halaqah_id] || {};
   const idn = [
@@ -1873,16 +1875,21 @@ function gambarRaport(doc, p, logos, l, halaqah = {}) {
     ['Status', getKategoriInfo(s.kategori).label, 'Penguji Ujian', penguji || '-'],
     ['', '', 'Target Kelas', `${r.target} Juz`]
   ];
+  // Nama panjang tidak dipotong: dibungkus ke baris berikutnya dan baris identitas ikut menyesuaikan
   doc.setFontSize(10);
+  const xK = 108, lebarKiri = xK - 4 - (M + 25), lebarKanan = W - M - (xK + 32);
   idn.forEach(([a, b, c, d], i) => {
-    const yy = y + i * 5;
-    doc.setFont('times', 'normal');
-    if (a) { doc.text(a, M, yy); doc.text(':', M + 22, yy); }
-    doc.text(c, 118, yy); doc.text(':', 149, yy); doc.text(doc.splitTextToSize(d, W - M - 152)[0], 152, yy);
     doc.setFont('times', i === 0 ? 'bold' : 'normal');
-    if (b) doc.text(doc.splitTextToSize(b, 72)[0], M + 25, yy);
+    const isiKiri = b ? doc.splitTextToSize(b, lebarKiri) : [];
+    doc.setFont('times', 'normal');
+    const isiKanan = doc.splitTextToSize(d, lebarKanan);
+    if (a) { doc.text(a, M, y); doc.text(':', M + 22, y); }
+    doc.text(c, xK, y); doc.text(':', xK + 29, y); doc.text(isiKanan, xK + 32, y);
+    doc.setFont('times', i === 0 ? 'bold' : 'normal');
+    if (b) doc.text(isiKiri, M + 25, y);
+    y += Math.max(isiKiri.length, isiKanan.length) * 4.3 + 0.7;
   });
-  y += idn.length * 5 + 1;
+  y += 1;
 
   // Tabel nilai
   if (r.iqra) {
@@ -1942,7 +1949,7 @@ function gambarRaport(doc, p, logos, l, halaqah = {}) {
 
   // Tanda tangan: Pengampu Halaqah kiri, Ketua Tahfidz kanan (di bawah tempat & tanggal), Kepala Madrasah tengah di bawahnya
   doc.setFontSize(10);
-  const kiri = M + 29, kanan = W - M - 29;
+  const kiri = M + 34, kanan = W - M - 34, lebarNama = 66;
   const tglTerbit = l.tanggal_raport
     ? new Date(l.tanggal_raport + 'T00:00:00').toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
     : tgl;
@@ -1964,10 +1971,19 @@ function gambarRaport(doc, p, logos, l, halaqah = {}) {
     doc.setFont('times', 'normal'); doc.text(jab, x, yy + 5, { align: 'center' });
     pasang(img, x, yy + 25, 45, 18);
     // Stempel menimpa sisi kiri tanda tangan, seperti cap basah
-    pasang(stempel, x - 18, yy + 31, 24, 24);
+    pasang(stempel, x - 24, yy + 27, 22, 22);
+    // Nama + gelar ditulis lengkap: huruf dikecilkan sampai 8,5 pt, bila masih panjang dibagi dua baris
     const nm = nama?.trim() || '(...............................)';
-    doc.setFont('times', 'bold'); doc.text(nm, x, yy + 28, { align: 'center' });
-    if (nama?.trim()) { const w = doc.getTextWidth(nm); doc.setLineWidth(0.2); doc.line(x - w / 2, yy + 28.8, x + w / 2, yy + 28.8); }
+    doc.setFont('times', 'bold');
+    let fs = 10;
+    while (fs > 8.5 && doc.setFontSize(fs).getTextWidth(nm) > lebarNama) fs -= 0.5;
+    const baris = doc.splitTextToSize(nm, lebarNama);
+    baris.forEach((b, j) => {
+      const yb = yy + 28 + j * 4;
+      doc.text(b, x, yb, { align: 'center' });
+      if (nama?.trim()) { const w = doc.getTextWidth(b); doc.setLineWidth(0.2); doc.line(x - w / 2, yb + 0.8, x + w / 2, yb + 0.8); }
+    });
+    doc.setFontSize(10);
   });
 }
 
