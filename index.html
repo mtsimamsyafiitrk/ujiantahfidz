@@ -1873,7 +1873,7 @@ function gambarRaport(doc, p, logos, l, halaqah = {}) {
     ['Nama', s.nama || '-', 'Kelas', s.kelas || '-'],
     ['NISN', s.nisn || '-', 'Pengampu Halaqah', kapital(hq.nama) || '-'],
     ['Status', getKategoriInfo(s.kategori).label, 'Penguji Ujian', penguji || '-'],
-    ['', '', 'Target Kelas', `${r.target} Juz`]
+    ['', '', 'Target Kelas', `${fmtKoma(r.juz)} Juz dari ${r.target} Juz (${Math.round(r.juz / r.target * 100)}%)`]
   ];
   // Nama panjang tidak dipotong: dibungkus ke baris berikutnya dan baris identitas ikut menyesuaikan
   doc.setFontSize(10);
