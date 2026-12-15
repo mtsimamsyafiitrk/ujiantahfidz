@@ -1825,7 +1825,7 @@ async function muatLogoPNG(src) {
 
 function fmtKoma(n) { return (Number(n) || 0).toFixed(1).replace('.', ','); }
 
-function gambarRaport(doc, p, logos, l) {
+function gambarRaport(doc, p, logos, l, halaqah = {}) {
   const r = susunRaport(p);
   const s = p.siswa || {};
   const W = 210, M = 18, cx = W / 2;
@@ -1864,10 +1864,12 @@ function gambarRaport(doc, p, logos, l) {
   const tgl = p.tanggal_ujian
     ? new Date(p.tanggal_ujian + 'T00:00:00').toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
     : '';
-  const penguji = (p.penguji?.nama || '').trim().toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase());
+  const kapital = x => (x || '').trim().toLowerCase().replace(/(^|\s)\S/g, c => c.toUpperCase());
+  const penguji = kapital(p.penguji?.nama);
+  const hq = halaqah[s.halaqah_id] || {};
   const idn = [
     ['Nama', s.nama || '-', 'Kelas', s.kelas || '-'],
-    ['NISN', s.nisn || '-', 'Pengampu Halaqah', '-'],
+    ['NISN', s.nisn || '-', 'Pengampu Halaqah', kapital(hq.nama) || '-'],
     ['Status', getKategoriInfo(s.kategori).label, 'Penguji Ujian', penguji || '-'],
     ['', '', 'Target Kelas', `${r.target} Juz`]
   ];
@@ -1945,11 +1947,18 @@ function gambarRaport(doc, p, logos, l) {
     ? new Date(l.tanggal_raport + 'T00:00:00').toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })
     : tgl;
   doc.text(`${KOTA_RAPORT}, ${tglTerbit || '...........................'}`, kanan, yTtd, { align: 'center' });
-  // shortcut: nama Pengampu Halaqah belum ada datanya, jadi dikosongkan untuk diisi tangan
-  const ttd = [['Pengampu Halaqah,', '', kiri, 0], ['Ketua Tahfidz,', l.ketua_tahfidz, kanan, 0], ['Kepala Madrasah,', l.kepala_madrasah, cx, 36]];
-  ttd.forEach(([jab, nama, x, dy]) => {
+  // Pengampu Halaqah = penguji yang mencentang santri ini; TTD online-nya dipasang otomatis bila ada
+  const ttd = [['Pengampu Halaqah,', kapital(hq.nama), kiri, 0, hq.ttd], ['Ketua Tahfidz,', l.ketua_tahfidz, kanan, 0], ['Kepala Madrasah,', l.kepala_madrasah, cx, 36]];
+  ttd.forEach(([jab, nama, x, dy, img]) => {
     const yy = yTtd + dy;
     doc.setFont('times', 'normal'); doc.text(jab, x, yy + 5, { align: 'center' });
+    if (img) {
+      try {
+        const { width, height } = doc.getImageProperties(img);
+        const k = Math.min(45 / width, 18 / height);
+        doc.addImage(img, 'PNG', x - width * k / 2, yy + 25 - height * k, width * k, height * k);
+      } catch (e) { console.warn('TTD tidak bisa dipasang', e); }
+    }
     const nm = nama?.trim() || '(...............................)';
     doc.setFont('times', 'bold'); doc.text(nm, x, yy + 28, { align: 'center' });
     if (nama?.trim()) { const w = doc.getTextWidth(nm); doc.setLineWidth(0.2); doc.line(x - w / 2, yy + 28.8, x + w / 2, yy + 28.8); }
@@ -2043,10 +2052,16 @@ async function exportRaportPDF(mode, nilai) {
 async function simpanRaportPDF(daftar, label, belum) {
   showLoading('Membuat raport...');
   try {
-    const logos = await Promise.all([muatLogoPNG('logo-ponpes.webp'), muatLogoPNG('logo-mts.webp')]);
+    const ids = [...new Set(daftar.map(p => p.siswa?.halaqah_id).filter(Boolean))];
+    const [logos, hqRes] = await Promise.all([
+      Promise.all([muatLogoPNG('logo-ponpes.webp'), muatLogoPNG('logo-mts.webp')]),
+      ids.length ? sb.from('penguji').select('id, nama, ttd').in('id', ids) : { data: [] }
+    ]);
+    if (hqRes.error) throw hqRes.error;
+    const halaqah = Object.fromEntries((hqRes.data || []).map(h => [h.id, h]));
     const l = STATE.lembaga || {};
     const doc = new window.jspdf.jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-    daftar.forEach((p, i) => { if (i) doc.addPage(); gambarRaport(doc, p, logos, l); });
+    daftar.forEach((p, i) => { if (i) doc.addPage(); gambarRaport(doc, p, logos, l, halaqah); });
     const aman = x => String(x || '').replace(/[\\/:*?"<>|\s]+/g, '-');
     const nama = `Raport_Tahfidz_${aman(label)}_${aman(l.semester)}_${aman(l.tahun_ajaran)}.pdf`;
     doc.save(nama);
@@ -2196,7 +2211,11 @@ ALTER TABLE siswa
   ADD COLUMN IF NOT EXISTS status_dikunci BOOLEAN NOT NULL DEFAULT FALSE,
   ADD COLUMN IF NOT EXISTS jumlah_hafalan NUMERIC,
   ADD COLUMN IF NOT EXISTS lulus BOOLEAN NOT NULL DEFAULT FALSE,
-  ADD COLUMN IF NOT EXISTS tahun_lulus TEXT;
+  ADD COLUMN IF NOT EXISTS tahun_lulus TEXT,
+  ADD COLUMN IF NOT EXISTS halaqah_id UUID REFERENCES penguji(id) ON DELETE SET NULL;
+
+-- Tanda tangan online (gambar PNG data URL) untuk raport
+ALTER TABLE penguji ADD COLUMN IF NOT EXISTS ttd TEXT;
 
 ALTER TABLE penilaian
   ADD COLUMN IF NOT EXISTS baca_lancar NUMERIC,
@@ -2433,7 +2452,8 @@ function tampilkanPerbaikanRLS() {
 
 async function cekPerluMigrasi() {
   const hasil = await Promise.all([
-    sb.from('siswa').select('status_dikunci, jumlah_hafalan, lulus, tahun_lulus').limit(1),
+    sb.from('siswa').select('status_dikunci, jumlah_hafalan, lulus, tahun_lulus, halaqah_id').limit(1),
+    sb.from('penguji').select('ttd').limit(1),
     sb.from('penilaian').select('baca_lancar, baca_tajwid, baca_adab, hafalan_aktif').limit(1),
     sb.from('pengaturan').select('semester').limit(1),
     sb.from('arsip_nilai').select('id').limit(1)
@@ -2635,7 +2655,7 @@ async function fetchAllPenilaianLengkap() {
   const { data, error } = await sb.from('penilaian')
     .select(`
       *,
-      siswa:siswa_id (id, nisn, nama, kelas, semester, kategori, status_dikunci, jumlah_hafalan),
+      siswa:siswa_id (id, nisn, nama, kelas, semester, kategori, status_dikunci, jumlah_hafalan, halaqah_id),
       penguji:penguji_id (id, nama, username),
       nilai_detail(*)
     `)
@@ -4848,6 +4868,15 @@ function renderTabProfil() {
     </div>
 
     <div class="card">
+      <div class="card-title"><span class="material-symbols-outlined" style="font-size:15px">diversity_3</span> Halaqah</div>
+      <p class="text-small text-muted" style="margin-bottom:10px">Centang santri halaqah Anda. Nama dan tanda tangan Anda tampil sebagai Pengampu Halaqah di raport mereka.</p>
+      <button class="btn btn-outline btn-full" onclick="bukaSantriHalaqah()">
+        <span class="material-symbols-outlined" style="font-size:15px">checklist</span>
+        Santri Halaqah Saya
+      </button>
+    </div>
+
+    <div class="card">
       <div class="card-title"><span class="material-symbols-outlined" style="font-size:15px">key</span> Keamanan</div>
       <button class="btn btn-outline btn-full" onclick="showModalGantiPassword()">
         <span class="material-symbols-outlined" style="font-size:15px">lock_reset</span>
@@ -4863,6 +4892,99 @@ function renderTabProfil() {
       </button>
     </div>
   `;
+}
+
+// ── Santri halaqah: penguji mencentang santri halaqahnya (siswa.halaqah_id) ──
+const HALAQAH = { data: [], pengampu: {}, awal: new Set(), pilih: new Set() };
+
+async function bukaSantriHalaqah() {
+  showLoading('Memuat santri...');
+  try {
+    const [sRes, pRes] = await Promise.all([
+      sb.from('siswa').select('id, nama, kelas, halaqah_id').eq('lulus', false).order('nama'),
+      sb.from('penguji').select('id, nama')
+    ]);
+    if (sRes.error) throw sRes.error;
+    if (pRes.error) throw pRes.error;
+    HALAQAH.data = (sRes.data || []).filter(x => !STATE.kelasArsip.includes(x.kelas));
+    HALAQAH.pengampu = Object.fromEntries((pRes.data || []).map(p => [p.id, p.nama]));
+    HALAQAH.awal = new Set(HALAQAH.data.filter(x => x.halaqah_id === STATE.user.id).map(x => x.id));
+    HALAQAH.pilih = new Set(HALAQAH.awal);
+    hideLoading();
+  } catch (e) {
+    hideLoading();
+    return showToast('❌ Gagal memuat santri: ' + pesanError(e));
+  }
+  const kelasSet = [...new Set(HALAQAH.data.map(x => x.kelas || '-'))].sort();
+  showModal(`
+    <div class="modal-header">
+      <h3>Santri Halaqah Saya</h3>
+      <button class="modal-close" onclick="closeModal()">✕</button>
+    </div>
+    <label class="v-search" style="margin-bottom:8px">
+      <span class="material-symbols-outlined" aria-hidden="true">search</span>
+      <input type="text" placeholder="Cari nama atau kelas" aria-label="Cari nama atau kelas" oninput="saringHalaqah(this.value)">
+    </label>
+    <div class="text-small text-muted" id="hqJumlah" style="margin-bottom:6px"></div>
+    <div style="max-height:55vh;overflow-y:auto">
+      ${kelasSet.map(k => `
+        <div class="hq-grup">
+          <div style="font-size:13px;font-weight:800;padding:10px 0 4px">${escapeHtml(k)}</div>
+          ${HALAQAH.data.filter(x => (x.kelas || '-') === k).map(x => {
+            const lain = x.halaqah_id && x.halaqah_id !== STATE.user.id ? HALAQAH.pengampu[x.halaqah_id] : '';
+            return `
+            <label class="hq-row" data-cari="${escapeHtml((x.nama + ' ' + (x.kelas || '')).toLowerCase())}"
+                   style="display:flex;align-items:center;gap:10px;min-height:44px;margin:0;font-size:14px;color:var(--text);border-top:1px solid var(--line)">
+              <input type="checkbox" ${HALAQAH.pilih.has(x.id) ? 'checked' : ''} onchange="HALAQAH.pilih[this.checked ? 'add' : 'delete']('${x.id}'); jumlahHalaqah()" style="width:18px;height:18px;flex-shrink:0">
+              <span style="flex:1;min-width:0">${escapeHtml(x.nama)}</span>
+              ${lain ? `<span class="text-small text-muted">Halaqah ${escapeHtml(lain)}</span>` : ''}
+            </label>`;
+          }).join('')}
+        </div>`).join('') || '<div class="v-empty">Belum ada santri aktif.</div>'}
+    </div>
+    <div style="display:flex;gap:8px;margin-top:12px">
+      <button class="btn btn-outline" style="flex:1" onclick="closeModal()">Batal</button>
+      <button class="btn btn-primary" style="flex:1" onclick="simpanSantriHalaqah()">Simpan</button>
+    </div>
+  `);
+  jumlahHalaqah();
+}
+
+function jumlahHalaqah() {
+  const el = document.getElementById('hqJumlah');
+  if (el) el.textContent = `${HALAQAH.pilih.size} santri dicentang. Santri yang sudah ada di halaqah lain akan pindah ke halaqah Anda bila dicentang.`;
+}
+
+function saringHalaqah(q) {
+  const needle = q.toLowerCase().trim();
+  document.querySelectorAll('.hq-row').forEach(r => { r.style.display = r.dataset.cari.includes(needle) ? '' : 'none'; });
+  document.querySelectorAll('.hq-grup').forEach(g => {
+    g.style.display = [...g.querySelectorAll('.hq-row')].some(r => r.style.display !== 'none') ? '' : 'none';
+  });
+}
+
+async function simpanSantriHalaqah() {
+  const tambah = [...HALAQAH.pilih].filter(id => !HALAQAH.awal.has(id));
+  const lepas = [...HALAQAH.awal].filter(id => !HALAQAH.pilih.has(id));
+  if (!tambah.length && !lepas.length) return closeModal();
+  showLoading('Menyimpan...');
+  try {
+    for (let i = 0; i < tambah.length; i += 100) {
+      const { error } = await sb.from('siswa').update({ halaqah_id: STATE.user.id }).in('id', tambah.slice(i, i + 100));
+      if (error) throw error;
+    }
+    // Hanya lepas yang masih milik kita (bisa saja sudah diambil penguji lain sejak modal dibuka)
+    for (let i = 0; i < lepas.length; i += 100) {
+      const { error } = await sb.from('siswa').update({ halaqah_id: null }).in('id', lepas.slice(i, i + 100)).eq('halaqah_id', STATE.user.id);
+      if (error) throw error;
+    }
+    hideLoading();
+    closeModal();
+    showToast(`✅ Santri halaqah tersimpan (${HALAQAH.pilih.size} santri)`);
+  } catch (e) {
+    hideLoading();
+    showToast('❌ Gagal menyimpan: ' + pesanError(e));
+  }
 }
 
 // Tab Lembaga saja (tanpa koneksi DB & zona bahaya — itu di tab Sistem)
@@ -5457,12 +5579,66 @@ function openFormPenguji(existing = null) {
         <option value="admin" ${p.role === 'admin' ? 'selected' : ''}>Administrator</option>
       </select>
     </div>
+    <div class="form-group">
+      <label for="pfTtdFile">Tanda tangan online <span class="hint">(untuk raport santri halaqahnya)</span></label>
+      <div id="pfTtdPreview" style="min-height:70px;border:1px dashed var(--line);border-radius:10px;display:flex;align-items:center;justify-content:center;background:#fff;margin-bottom:8px">
+        <span class="text-small text-muted">${existing ? 'Memuat…' : 'Belum ada tanda tangan'}</span>
+      </div>
+      <div style="display:flex;gap:8px">
+        <label class="btn btn-outline btn-sm" style="flex:1;margin:0;cursor:pointer">
+          <span class="material-symbols-outlined" style="font-size:15px">upload</span> Upload TTD
+          <input type="file" id="pfTtdFile" accept="image/*" style="display:none" onchange="pilihTtdPenguji(this)">
+        </label>
+        <button class="btn btn-outline btn-sm" style="flex:1;color:var(--danger)" onclick="PF_TTD = null; tampilTtdPenguji()">Hapus TTD</button>
+      </div>
+      <p class="text-small text-muted" style="margin-top:4px">Foto/scan tanda tangan di kertas putih. Otomatis terpasang di raport santri yang dicentang penguji ini sebagai santri halaqahnya.</p>
+    </div>
     <div style="display:flex;gap:8px">
       <button class="btn btn-outline" style="flex:1" onclick="closeModal()">Batal</button>
       <button class="btn btn-primary" style="flex:1" onclick="submitPenguji('${existing?.id || ''}')">Simpan</button>
     </div>
   `);
   setTimeout(() => document.getElementById('pfNama').focus(), 100);
+  PF_TTD = undefined;
+  if (existing) sb.from('penguji').select('ttd').eq('id', existing.id).single().then(({ data }) => {
+    if (PF_TTD === undefined) tampilTtdPenguji(data?.ttd);
+  });
+}
+
+// undefined = tidak diubah, null = dihapus, string = TTD baru (PNG data URL)
+let PF_TTD;
+
+function tampilTtdPenguji(ttd = PF_TTD) {
+  const box = document.getElementById('pfTtdPreview');
+  if (box) box.innerHTML = ttd
+    ? `<img src="${ttd}" alt="Tanda tangan" style="max-height:90px;max-width:100%">`
+    : '<span class="text-small text-muted">Belum ada tanda tangan</span>';
+}
+
+// Perkecil gambar ke maks 500×250 px PNG dan buat latar putih transparan, supaya ringan disimpan di database
+function pilihTtdPenguji(input) {
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  if (!file.type.startsWith('image/')) return showToast('⚠️ File harus berupa gambar');
+  const img = new Image();
+  img.onload = () => {
+    const k = Math.min(1, 500 / img.naturalWidth, 250 / img.naturalHeight);
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    const ctx = c.getContext('2d');
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    const d = ctx.getImageData(0, 0, c.width, c.height);
+    for (let i = 0; i < d.data.length; i += 4) {
+      if (d.data[i] > 200 && d.data[i + 1] > 200 && d.data[i + 2] > 200) d.data[i + 3] = 0;
+    }
+    ctx.putImageData(d, 0, 0);
+    URL.revokeObjectURL(img.src);
+    PF_TTD = c.toDataURL('image/png');
+    tampilTtdPenguji();
+  };
+  img.onerror = () => showToast('❌ Gambar tidak bisa dibaca');
+  img.src = URL.createObjectURL(file);
 }
 
 async function submitPenguji(id) {
@@ -5481,12 +5657,13 @@ async function submitPenguji(id) {
     if (id) {
       const upd = { nama, role };
       if (password) upd.password = await sha256(password);
+      if (PF_TTD !== undefined) upd.ttd = PF_TTD;
       const { error } = await sb.from('penguji').update(upd).eq('id', id);
       if (error) throw error;
     } else {
       const hash = await sha256(password);
       const { error } = await sb.from('penguji')
-        .insert({ username, password: hash, nama, role });
+        .insert({ username, password: hash, nama, role, ...(PF_TTD ? { ttd: PF_TTD } : {}) });
       if (error) {
         if (error.code === '23505') throw new Error('Username sudah digunakan');
         throw error;
