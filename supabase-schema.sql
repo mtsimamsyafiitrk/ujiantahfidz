@@ -253,6 +253,10 @@ ALTER TABLE siswa
 
 -- Tanda tangan online (gambar PNG data URL) untuk raport
 ALTER TABLE penguji ADD COLUMN IF NOT EXISTS ttd TEXT;
+ALTER TABLE pengaturan
+  ADD COLUMN IF NOT EXISTS ttd_ketua_tahfidz TEXT,
+  ADD COLUMN IF NOT EXISTS ttd_kepala_madrasah TEXT,
+  ADD COLUMN IF NOT EXISTS stempel TEXT;
 
 ALTER TABLE penilaian
   ADD COLUMN IF NOT EXISTS baca_lancar NUMERIC,
