@@ -1981,8 +1981,8 @@ function gambarRaport(doc, p, logos, l, halaqah = {}) {
   ttd.forEach(([jab, nama, x, dy, img, stempel]) => {
     const yy = yTtd + dy;
     doc.setFont('times', 'normal'); doc.text(jab, x, yy + 5, { align: 'center' });
-    // Stempel di bawah, digeser ke kiri: hanya 25% kiri lebar tanda tangan yang menimpanya
-    if (stempel) pasang(stempel, x - lebar(img, 45, 18) / 4 - lebar(stempel, 22, 22) / 2, yy + 27, 22, 22);
+    // Stempel Ø 3,5 cm di bawah, digeser ke kiri: hanya 25% kiri lebar tanda tangan yang menimpanya; tengahnya sejajar tengah TTD (yy + 16)
+    if (stempel) pasang(stempel, x - lebar(img, 45, 18) / 4 - lebar(stempel, 35, 35) / 2, yy + 16 + 17.5, 35, 35);
     pasang(img, x, yy + 25, 45, 18);
     // Nama + gelar ditulis lengkap: huruf dikecilkan sampai 8,5 pt, bila masih panjang dibagi dua baris
     const nm = nama?.trim() || '(...............................)';
