@@ -15,6 +15,7 @@ Aplikasi web single-file untuk penilaian ujian Tahfidzul Qur'an siswa MTs Al Ima
 - Export Raport PDF per kelas (satu halaman A4 per santri, untuk arsip laporan hasil belajar)
 - Tanda tangan online penguji (upload oleh admin di Akun penguji → Edit) otomatis terpasang di raport santri halaqahnya
 - TTD online Ketua Tahfidz & Kepala Madrasah serta stempel madrasah (Pengaturan → Lembaga) terpasang di semua raport
+- Catatan raport massal oleh admin (Rekap → Catatan Massal): unduh daftar, isi kolom CATATAN di Excel, upload
 - Setiap penguji mencentang santri halaqahnya (Profil → Santri Halaqah Saya); nama pengampu tampil di raport
 - Import/export data santri dari Excel
 - Bisa di-install ke HP (PWA)
