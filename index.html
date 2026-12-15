@@ -5035,19 +5035,16 @@ function renderTabProfil() {
 }
 
 // ── Santri halaqah: penguji mencentang santri halaqahnya (siswa.halaqah_id) ──
-const HALAQAH = { data: [], pengampu: {}, awal: new Set(), pilih: new Set() };
+const HALAQAH = { data: [], awal: new Set(), pilih: new Set() };
 
 async function bukaSantriHalaqah() {
   showLoading('Memuat santri...');
   try {
-    const [sRes, pRes] = await Promise.all([
-      sb.from('siswa').select('id, nama, kelas, halaqah_id').eq('lulus', false).order('nama'),
-      sb.from('penguji').select('id, nama')
-    ]);
+    // Santri yang sudah dipilih penguji lain tidak ditampilkan
+    const sRes = await sb.from('siswa').select('id, nama, kelas, halaqah_id').eq('lulus', false)
+      .or(`halaqah_id.is.null,halaqah_id.eq.${STATE.user.id}`).order('nama');
     if (sRes.error) throw sRes.error;
-    if (pRes.error) throw pRes.error;
     HALAQAH.data = (sRes.data || []).filter(x => !STATE.kelasArsip.includes(x.kelas));
-    HALAQAH.pengampu = Object.fromEntries((pRes.data || []).map(p => [p.id, p.nama]));
     HALAQAH.awal = new Set(HALAQAH.data.filter(x => x.halaqah_id === STATE.user.id).map(x => x.id));
     HALAQAH.pilih = new Set(HALAQAH.awal);
     hideLoading();
@@ -5070,16 +5067,12 @@ async function bukaSantriHalaqah() {
       ${kelasSet.map(k => `
         <div class="hq-grup">
           <div style="font-size:13px;font-weight:800;padding:10px 0 4px">${escapeHtml(k)}</div>
-          ${HALAQAH.data.filter(x => (x.kelas || '-') === k).map(x => {
-            const lain = x.halaqah_id && x.halaqah_id !== STATE.user.id ? HALAQAH.pengampu[x.halaqah_id] : '';
-            return `
+          ${HALAQAH.data.filter(x => (x.kelas || '-') === k).map(x => `
             <label class="hq-row" data-cari="${escapeHtml((x.nama + ' ' + (x.kelas || '')).toLowerCase())}"
                    style="display:flex;align-items:center;gap:10px;min-height:44px;margin:0;font-size:14px;color:var(--text);border-top:1px solid var(--line)">
               <input type="checkbox" ${HALAQAH.pilih.has(x.id) ? 'checked' : ''} onchange="HALAQAH.pilih[this.checked ? 'add' : 'delete']('${x.id}'); jumlahHalaqah()" style="width:18px;height:18px;flex-shrink:0">
               <span style="flex:1;min-width:0">${escapeHtml(x.nama)}</span>
-              ${lain ? `<span class="text-small text-muted">Halaqah ${escapeHtml(lain)}</span>` : ''}
-            </label>`;
-          }).join('')}
+            </label>`).join('')}
         </div>`).join('') || '<div class="v-empty">Belum ada santri aktif.</div>'}
     </div>
     <div style="display:flex;gap:8px;margin-top:12px">
@@ -5092,7 +5085,7 @@ async function bukaSantriHalaqah() {
 
 function jumlahHalaqah() {
   const el = document.getElementById('hqJumlah');
-  if (el) el.textContent = `${HALAQAH.pilih.size} santri dicentang. Santri yang sudah ada di halaqah lain akan pindah ke halaqah Anda bila dicentang.`;
+  if (el) el.textContent = `${HALAQAH.pilih.size} santri dicentang. Santri yang sudah dipilih penguji lain tidak ditampilkan.`;
 }
 
 function saringHalaqah(q) {
@@ -5109,9 +5102,13 @@ async function simpanSantriHalaqah() {
   if (!tambah.length && !lepas.length) return closeModal();
   showLoading('Menyimpan...');
   try {
+    // Hanya ambil santri yang masih kosong (bisa saja sudah diambil penguji lain sejak modal dibuka)
+    let didahului = 0;
     for (let i = 0; i < tambah.length; i += 100) {
-      const { error } = await sb.from('siswa').update({ halaqah_id: STATE.user.id }).in('id', tambah.slice(i, i + 100));
+      const potong = tambah.slice(i, i + 100);
+      const { data, error } = await sb.from('siswa').update({ halaqah_id: STATE.user.id }).in('id', potong).is('halaqah_id', null).select('id');
       if (error) throw error;
+      didahului += potong.length - (data || []).length;
     }
     // Hanya lepas yang masih milik kita (bisa saja sudah diambil penguji lain sejak modal dibuka)
     for (let i = 0; i < lepas.length; i += 100) {
@@ -5120,7 +5117,9 @@ async function simpanSantriHalaqah() {
     }
     hideLoading();
     closeModal();
-    showToast(`✅ Santri halaqah tersimpan (${HALAQAH.pilih.size} santri)`);
+    showToast(didahului
+      ? `⚠️ Tersimpan, tetapi ${didahului} santri sudah lebih dulu dipilih penguji lain`
+      : `✅ Santri halaqah tersimpan (${HALAQAH.pilih.size - didahului} santri)`);
   } catch (e) {
     hideLoading();
     showToast('❌ Gagal menyimpan: ' + pesanError(e));
