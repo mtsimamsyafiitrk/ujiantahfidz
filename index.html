@@ -1938,14 +1938,22 @@ function gambarRaport(doc, p, logos, l, halaqah = {}) {
   y = Math.max(doc.lastAutoTable.finalY, yRek + bh) + 5;
 
   // Catatan penguji (dipotong agar tidak menabrak tanda tangan)
-  const yTtd = 216;
-  const maks = Math.max(1, Math.floor((yTtd - 8 - y - 6) / 4.2));
-  let cat = doc.setFontSize(9.5).splitTextToSize(p.catatan?.trim() || '-', W - 2 * M - 4);
+  // Catatan panjang: huruf dikecilkan bertahap (9,5 → 7,5 pt) sampai muat; dipotong hanya bila tetap tidak muat
+  const yTtd = 220;
+  const isiCatatan = p.catatan?.trim() || '-';
+  let fsCat = 9.5, cat, lh, maks;
+  for (;;) {
+    lh = fsCat * 0.44;
+    maks = Math.max(1, Math.floor((yTtd - 6 - y - 7) / lh));
+    cat = doc.setFont('times', 'normal').setFontSize(fsCat).splitTextToSize(isiCatatan, W - 2 * M - 4);
+    if (cat.length <= maks || fsCat <= 7.5) break;
+    fsCat -= 0.5;
+  }
   if (cat.length > maks) { cat = cat.slice(0, maks); cat[maks - 1] += ' …'; }
-  const ch = 6 + cat.length * 4.2;
+  const ch = 7 + cat.length * lh;
   doc.rect(M, y, W - 2 * M, ch);
-  doc.setFont('times', 'bold'); doc.text('Catatan:', M + 2, y + 4.5);
-  doc.setFont('times', 'normal'); doc.text(cat, M + 2, y + 9);
+  doc.setFont('times', 'bold').setFontSize(9.5); doc.text('Catatan:', M + 2, y + 4.5);
+  doc.setFont('times', 'normal').setFontSize(fsCat); doc.text(cat, M + 2, y + 9, { lineHeightFactor: 1.25 });
 
   // Tanda tangan: Pengampu Halaqah kiri, Ketua Tahfidz kanan (di bawah tempat & tanggal), Kepala Madrasah tengah di bawahnya
   doc.setFontSize(10);
@@ -1965,7 +1973,7 @@ function gambarRaport(doc, p, logos, l, halaqah = {}) {
     } catch (e) { console.warn('Gambar TTD/stempel tidak bisa dipasang', e); }
   };
   const ttd = [['Pengampu Halaqah,', kapital(hq.nama), kiri, 0, hq.ttd], ['Ketua Tahfidz,', l.ketua_tahfidz, kanan, 0, l.ttd_ketua_tahfidz],
-    ['Kepala Madrasah,', l.kepala_madrasah, cx, 36, l.ttd_kepala_madrasah, l.stempel]];
+    ['Kepala Madrasah,', l.kepala_madrasah, cx, 33, l.ttd_kepala_madrasah, l.stempel]];
   ttd.forEach(([jab, nama, x, dy, img, stempel]) => {
     const yy = yTtd + dy;
     doc.setFont('times', 'normal'); doc.text(jab, x, yy + 5, { align: 'center' });
@@ -2040,6 +2048,107 @@ function pilihRaportPDF(mode = 'kelas') {
       </button>
     </div>
   `);
+}
+
+// ── Catatan massal (admin): unduh daftar → isi kolom CATATAN di Excel → upload ──
+function bukaCatatanBulk() {
+  showModal(`
+    <div class="modal-header">
+      <h3>Catatan Massal</h3>
+      <button class="modal-close" onclick="closeModal()">✕</button>
+    </div>
+    <ol style="padding-left:18px;font-size:14px;line-height:1.7;margin-bottom:14px">
+      <li>Unduh daftar santri yang sudah dinilai (berisi catatan yang ada sekarang).</li>
+      <li>Isi atau ubah kolom <strong>CATATAN</strong> di Excel. Jangan ubah kolom ID.</li>
+      <li>Upload file itu. Catatan langsung terpasang ke raport masing-masing santri.</li>
+    </ol>
+    <button class="btn btn-outline btn-full" style="margin-bottom:8px" onclick="unduhTemplateCatatan()">
+      <span class="material-symbols-outlined" style="font-size:15px">download</span> 1. Unduh daftar catatan
+    </button>
+    <label class="btn btn-primary btn-full" style="margin:0;cursor:pointer">
+      <span class="material-symbols-outlined" style="font-size:15px">upload</span> 2. Upload file catatan
+      <input type="file" accept=".xlsx,.xls" style="display:none" onchange="importCatatanExcel(this)">
+    </label>
+    <p class="text-small text-muted" style="margin-top:10px">Baris dengan CATATAN kosong tidak mengubah catatan yang sudah ada.</p>
+  `);
+}
+
+function unduhTemplateCatatan() {
+  const data = [...REKAP.data].sort((a, b) => (a.siswa?.kelas || '').localeCompare(b.siswa?.kelas || '') || (a.siswa?.nama || '').localeCompare(b.siswa?.nama || ''));
+  const rows = [['ID', 'NISN', 'NAMA', 'KELAS', 'PENGUJI', 'CATATAN']]
+    .concat(data.map(p => [p.id, p.siswa?.nisn || '', p.siswa?.nama || '', p.siswa?.kelas || '', p.penguji?.nama || '', p.catatan || '']));
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  ws['!cols'] = [{ wch: 10, hidden: true }, { wch: 14 }, { wch: 28 }, { wch: 8 }, { wch: 22 }, { wch: 80 }];
+  XLSX.utils.book_append_sheet(wb, ws, 'Catatan');
+  XLSX.writeFile(wb, `Catatan_Raport_${todayLocal()}.xlsx`);
+  showToast('✅ Daftar catatan diunduh');
+}
+
+// Cocokkan baris Excel ke penilaian: ID dulu, lalu NISN, lalu nama + kelas
+function cocokkanCatatan(rows, data) {
+  const h = rows[0].map(x => String(x).toLowerCase().trim());
+  const col = (...k) => h.findIndex(x => k.includes(x));
+  const iId = col('id'), iNisn = col('nisn', 'nis'), iNama = col('nama', 'nama santri', 'nama siswa'), iKelas = col('kelas'), iCat = col('catatan', 'keterangan');
+  if (iCat === -1 || (iId === -1 && iNisn === -1 && iNama === -1)) return null;
+  const norm = x => String(x ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const byId = new Map(data.map(p => [p.id, p]));
+  const ubah = new Map(), gagal = [];
+  rows.slice(1).forEach(r => {
+    const catatan = String(r[iCat] ?? '').trim();
+    if (!catatan) return;
+    const nisn = iNisn > -1 ? norm(r[iNisn]) : '', nama = iNama > -1 ? norm(r[iNama]) : '', kelas = iKelas > -1 ? norm(r[iKelas]) : '';
+    let p = iId > -1 ? byId.get(String(r[iId]).trim()) : null;
+    if (!p && nisn) { const c = data.filter(x => norm(x.siswa?.nisn) === nisn); if (c.length === 1) p = c[0]; }
+    if (!p && nama) {
+      const c = data.filter(x => norm(x.siswa?.nama) === nama && (!kelas || norm(x.siswa?.kelas) === kelas));
+      if (c.length === 1) p = c[0];
+    }
+    if (!p) return gagal.push(String(r[iNama] || r[iNisn] || '(tanpa nama)'));
+    if (catatan !== (p.catatan || '').trim()) ubah.set(p.id, { p, catatan });
+  });
+  return { ubah: [...ubah.values()], gagal };
+}
+
+function importCatatanExcel(input) {
+  const file = input.files[0];
+  input.value = '';
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = ev => {
+    let hasil;
+    try {
+      const wb = XLSX.read(ev.target.result, { type: 'array' });
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' });
+      hasil = rows.length > 1 ? cocokkanCatatan(rows, REKAP.data) : null;
+    } catch (e) {
+      return showToast('❌ Gagal membaca Excel: ' + e.message);
+    }
+    if (!hasil) return showToast('❌ Kolom "CATATAN" dan "NAMA"/"NISN" tidak ditemukan');
+    const { ubah, gagal } = hasil;
+    if (!ubah.length) return showToast(gagal.length ? `⚠️ ${gagal.length} baris tidak cocok dengan santri yang sudah dinilai` : 'Tidak ada catatan yang berubah', 5000);
+    closeModal();
+    showConfirm('Simpan Catatan',
+      `${ubah.length} catatan santri akan diperbarui.` + (gagal.length ? ` ${gagal.length} baris dilewati karena santrinya tidak ditemukan / belum dinilai: ${gagal.slice(0, 5).join(', ')}${gagal.length > 5 ? ', …' : ''}.` : ''),
+      async () => {
+        showLoading('Menyimpan catatan...');
+        let ok = 0;
+        try {
+          for (const u of ubah) {
+            const { error } = await sb.from('penilaian').update({ catatan: u.catatan }).eq('id', u.p.id);
+            if (error) throw error;
+            u.p.catatan = u.catatan; ok++;
+          }
+          hideLoading();
+          showToast(`✅ ${ok} catatan tersimpan`);
+          renderRekapHasil();
+        } catch (e) {
+          hideLoading();
+          showToast(`❌ Berhenti setelah ${ok} catatan: ` + pesanError(e), 6000);
+        }
+      }, '📝', 'Simpan', 'btn-primary');
+  };
+  reader.readAsArrayBuffer(file);
 }
 
 async function exportRaportPDF(mode, nilai) {
@@ -4293,6 +4402,9 @@ async function renderRekap() {
         <button class="btn btn-outline btn-sm" id="btnRaportPDF" onclick="pilihRaportPDF()" style="display:none">
           <span class="material-symbols-outlined" style="font-size:17px">picture_as_pdf</span> Export Raport PDF
         </button>
+        <button class="btn btn-outline btn-sm" id="btnCatatanBulk" onclick="bukaCatatanBulk()" style="display:none">
+          <span class="material-symbols-outlined" style="font-size:17px">edit_note</span> Catatan Massal
+        </button>
         <button class="btn btn-outline btn-sm" id="btnExportRekap" onclick="exportRekapExcel()" style="display:none">
           <span class="material-symbols-outlined" style="font-size:17px">download</span> Export Excel
         </button>
@@ -4414,6 +4526,8 @@ function renderRekapHasil() {
   // Raport hanya pada periode berjalan; kelas/santri dipilih di popup
   const btnRaport = document.getElementById('btnRaportPDF');
   if (btnRaport) btnRaport.style.display = (canSeeAll && !dariArsip) ? '' : 'none';
+  const btnCat = document.getElementById('btnCatatanBulk');
+  if (btnCat) btnCat.style.display = (STATE.user.role === 'admin' && !dariArsip) ? '' : 'none';
 
   const nilaiAkhir = filtered.map(p => Number(p.nilai_akhir) || 0);
   const rata = nilaiAkhir.length ? nilaiAkhir.reduce((a, b) => a + b, 0) / nilaiAkhir.length : 0;
