@@ -18,6 +18,7 @@ create table if not exists penguji (
   nama       text not null,
   role       text not null default 'penguji'
              check (role in ('admin','ketua_tahfidz','penguji')),
+  ttd        text,                          -- tanda tangan online (PNG data URL) untuk raport
   created_at timestamptz not null default now()
 );
 
@@ -34,6 +35,7 @@ create table if not exists siswa (
                 check (kategori in ('ALQURAN_LANJUT','ALQURAN_PEMULA','TAHAP_IQRA')),
   status_dikunci boolean not null default false,   -- dikunci penguji saat ujian
   jumlah_hafalan numeric,                          -- jumlah hafalan selama ini (juz), keterangan saja
+  halaqah_id    uuid references penguji(id) on delete set null,  -- pengampu halaqah (dicentang penguji)
   created_at    timestamptz not null default now()
 );
 
@@ -246,7 +248,11 @@ ALTER TABLE siswa
   ADD COLUMN IF NOT EXISTS status_dikunci BOOLEAN NOT NULL DEFAULT FALSE,
   ADD COLUMN IF NOT EXISTS jumlah_hafalan NUMERIC,
   ADD COLUMN IF NOT EXISTS lulus BOOLEAN NOT NULL DEFAULT FALSE,
-  ADD COLUMN IF NOT EXISTS tahun_lulus TEXT;
+  ADD COLUMN IF NOT EXISTS tahun_lulus TEXT,
+  ADD COLUMN IF NOT EXISTS halaqah_id UUID REFERENCES penguji(id) ON DELETE SET NULL;
+
+-- Tanda tangan online (gambar PNG data URL) untuk raport
+ALTER TABLE penguji ADD COLUMN IF NOT EXISTS ttd TEXT;
 
 ALTER TABLE penilaian
   ADD COLUMN IF NOT EXISTS baca_lancar NUMERIC,
